@@ -34,6 +34,21 @@ html, body {
   z-index: 3;
 }
 
+/* soft warm glow that gently breathes behind the flowers */
+#stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(42% 40% at 50% 44%, rgba(233,140,160,0.20), transparent 70%);
+  animation: glowPulse 7s ease-in-out infinite;
+}
+@keyframes glowPulse {
+  0%, 100% { opacity: 0.55; transform: scale(1); }
+  50%      { opacity: 1;    transform: scale(1.07); }
+}
+
 #scene {
   position: absolute;
   inset: 0;
@@ -120,6 +135,7 @@ html, body {
   color: var(--rose);
   margin-top: 12px;
   opacity: 0.92;
+  transition: opacity 0.6s ease; /* gentle cross-fade as the love notes rotate */
 }
 
 /* ---- Controls ---- */
@@ -129,7 +145,10 @@ html, body {
   right: 20px;
   z-index: 5;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 10px;
+  max-width: calc(100vw - 40px);
 }
 #controls button {
   font-family: "Poppins", system-ui, sans-serif;
@@ -155,7 +174,8 @@ html, body {
 }
 #controls button:active { transform: scale(0.95); }
 #music { padding: 9px 14px; }
-#mode { min-width: 116px; } /* keeps width steady as the label toggles */
+#mode { min-width: 116px; }  /* keeps width steady as the label toggles */
+#heart { min-width: 92px; }
 
 /* ---- Hint ---- */
 #hint {
