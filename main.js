@@ -1,17 +1,18 @@
 /* =========================================================================
-   For Yashi — a photo made of flowers that fly in and bloom into place.
+   For Yashi — photos made of flowers that fly in and bloom into place.
 
    Interactions:
      • move the cursor   -> a trail of petals, and the marks part around it
      • click / tap        -> a burst of hearts
      • ♡ button           -> the whole portrait morphs into a glowing heart
+     • 📷 button          -> morph between the two photos
      • ✿ flowers / ● particles -> switch the style of the marks
      • ✿ again            -> replay the bloom
 
    HOW TO PERSONALISE (edit the CONFIG block below):
      • headline / eyebrow -> the words she reads
      • loveNotes          -> the lines that rotate under her name
-     • swap the photo      -> python3 assets/rebuild-image.py <photo> (see README)
+     • swap a photo        -> python3 assets/rebuild-image.py <photo> 0 <slot>  (see README)
      • music               -> drop a file at assets/music.mp3
    ========================================================================= */
 
@@ -19,7 +20,6 @@ const CONFIG = {
   eyebrow:  "for you",
   headline: "Happy Birthday, Yashi",
 
-  // the line under her name gently rotates through these
   loveNotes: [
     "every petal here is a little piece of my heart",
     "you are my favourite hello and my hardest goodbye",
@@ -27,22 +27,19 @@ const CONFIG = {
     "my whole world blooms because of you",
     "here's to you, and to us, and to every day after",
   ],
-  noteIntervalMs:  5600,   // how long each line stays
+  noteIntervalMs:  5600,
 
-  // size of each mark (multiplies the auto-computed base size)
-  flowerScale:     1.5,    // bigger = chunkier blossoms
-  dotScale:        0.82,   // fuller, more filled-in points
+  flowerScale:     1.5,
+  dotScale:        0.82,
 
-  // feel of the animation
-  revealStaggerMs: 1700,   // how spread out the flowers' start times are
-  travelBaseMs:    1500,   // base flight time for a flower
-  travelVarMs:     950,    // random extra flight time
-  idleAmplitude:   0.8,    // gentle sway once formed (px)
+  revealStaggerMs: 1700,
+  travelBaseMs:    1500,
+  travelVarMs:     950,
+  idleAmplitude:   0.8,
 
-  // cursor interaction
-  repelRadius:     140,    // cursor influence radius (px)
-  repelPush:       0.85,   // how far marks bulge away (fraction of radius)
-  repelEase:       0.18,   // smoothing of the push + return (higher = snappier)
+  repelRadius:     140,
+  repelPush:       0.85,
+  repelEase:       0.18,
 };
 
 // ---------------------------------------------------------------------------
@@ -52,13 +49,13 @@ const veil = document.getElementById("veil");
 const messageEl = document.getElementById("message");
 const subEl = document.getElementById("subline");
 const hintEl = document.getElementById("hint");
-const modeBtn = document.getElementById("mode");
+const photoBtn = document.getElementById("photo");
 const heartBtn = document.getElementById("heart");
+const modeBtn = document.getElementById("mode");
 const replayBtn = document.getElementById("replay");
 const musicBtn = document.getElementById("music");
 const songEl = document.getElementById("song");
 
-// fill in the words
 document.querySelector("#message .eyebrow").textContent = CONFIG.eyebrow;
 document.getElementById("headline").textContent = CONFIG.headline;
 subEl.textContent = CONFIG.loveNotes[0];
@@ -73,29 +70,34 @@ let messageTimer = null;
 
 const mouse = { x: -9999, y: -9999, active: false };
 
-// romantic palette for trails, bursts and ambient hearts
 const ROMANTIC = [
   [233, 120, 150], [244, 170, 186], [255, 214, 220],
   [214, 72, 96], [255, 255, 255], [236, 142, 120],
 ];
 const pickRomantic = () => ROMANTIC[(Math.random() * ROMANTIC.length) | 0];
 
-// --- sprite sheet: white shapes we tint per-pixel on demand -----------------
+// --- photos ----------------------------------------------------------------
+const PHOTO_SRCS = [window.YASHI_IMAGE_DATA, window.YASHI_IMAGE_DATA_2].filter(Boolean);
+const photos = [];             // loaded Image objects (by index)
+let photoIndex = 0;
+let photosLoaded = 0;
+const curImg = () => photos[photoIndex];
+
+// --- sprite sheet -----------------------------------------------------------
 const SPRITE_PX = 30;
-const DOT_SHAPE = 10;            // special "shape" ids
+const DOT_SHAPE = 10;
 const HEART_SHAPE = 11;
-const baseSprites = [];          // flower sprites (shapes 0..2)
+const baseSprites = [];
 let dotSprite = null;
 let heartSprite = null;
 const tintCache = new Map();
 
-// render style: "flowers" or "dots" (remembered between visits)
 let renderMode = "flowers";
 try {
   const saved = localStorage.getItem("yashi-mode");
   if (saved === "dots" || saved === "flowers") renderMode = saved;
 } catch (_) {}
-const _modeFromUrl = location.search.match(/mode=(dots|flowers)/); // ?mode=dots to preview/bookmark
+const _modeFromUrl = location.search.match(/mode=(dots|flowers)/);
 if (_modeFromUrl) renderMode = _modeFromUrl[1];
 
 function makeFlowerSprite(size, petals, petalLen, petalW) {
@@ -193,14 +195,11 @@ const easeOutCubic = t => 1 - Math.pow(1 - t, 3);
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp255 = v => v < 0 ? 0 : v > 255 ? 255 : v | 0;
 
-// --- image + layout ---------------------------------------------------------
-const photo = new Image();
-let imgReady = false;
-
-function layoutRect() {
+// --- sampling a photo into coloured points ----------------------------------
+function layoutRect(img) {
   const availW = W * 0.92;
   const availH = H * 0.82;
-  const aspect = photo.width / photo.height;
+  const aspect = img.width / img.height;
   let dh = availH;
   let dw = dh * aspect;
   if (dw > availW) { dw = availW; dh = dw / aspect; }
@@ -209,16 +208,28 @@ function layoutRect() {
   return { ox, oy, dw, dh };
 }
 
-// sample the photo onto a grid; each cell becomes one mark
-function sampleTargets() {
-  const { ox, oy, dw, dh } = layoutRect();
+const CONTRAST = 1.12, BRIGHT = 0.035, SAT = 1.18;
+function enhance(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  r = (r - 0.5) * CONTRAST + 0.5 + BRIGHT;
+  g = (g - 0.5) * CONTRAST + 0.5 + BRIGHT;
+  b = (b - 0.5) * CONTRAST + 0.5 + BRIGHT;
+  const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+  r = lum + (r - lum) * SAT;
+  g = lum + (g - lum) * SAT;
+  b = lum + (b - lum) * SAT;
+  return [clamp255(r * 255), clamp255(g * 255), clamp255(b * 255)];
+}
 
+// returns { pts: [{x,y,r,g,b}], gap } for an image at the current screen size
+function gridSample(img) {
+  const { ox, oy, dw, dh } = layoutRect(img);
   const buf = document.createElement("canvas");
   const bw = Math.round(dw), bh = Math.round(dh);
   buf.width = bw;
   buf.height = bh;
   const bg = buf.getContext("2d");
-  bg.drawImage(photo, 0, 0, bw, bh);
+  bg.drawImage(img, 0, 0, bw, bh);
   const data = bg.getImageData(0, 0, bw, bh).data;
 
   const area = bw * bh;
@@ -226,66 +237,58 @@ function sampleTargets() {
   const desired = Math.max(2600, Math.min(isSmall ? 4800 : 8600, Math.floor(area / 44)));
   const gap = Math.max(4, Math.round(Math.sqrt(area / desired)));
 
-  const list = [];
-  const diag = Math.hypot(W, H);
-  const cx = W / 2, cy = H / 2;
-
-  // gentle lift so a dimly-lit photo glows a little more
-  const CONTRAST = 1.12, BRIGHT = 0.035, SAT = 1.18;
-  const enhance = (r, g, b) => {
-    r /= 255; g /= 255; b /= 255;
-    r = (r - 0.5) * CONTRAST + 0.5 + BRIGHT;
-    g = (g - 0.5) * CONTRAST + 0.5 + BRIGHT;
-    b = (b - 0.5) * CONTRAST + 0.5 + BRIGHT;
-    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    r = lum + (r - lum) * SAT;
-    g = lum + (g - lum) * SAT;
-    b = lum + (b - lum) * SAT;
-    return [clamp255(r * 255), clamp255(g * 255), clamp255(b * 255)];
-  };
-
+  const pts = [];
   for (let y = Math.floor(gap / 2); y < bh; y += gap) {
     for (let x = Math.floor(gap / 2); x < bw; x += gap) {
       const i = (y * bw + x) * 4;
       const [r, g, b] = enhance(data[i], data[i + 1], data[i + 2]);
-      const tx = ox + x + rand(-gap * 0.25, gap * 0.25);
-      const ty = oy + y + rand(-gap * 0.25, gap * 0.25);
-      const ang = Math.random() * Math.PI * 2;
-      const radius = diag * rand(0.35, 0.72);
-
-      list.push({
-        // active target + colour (swapped between photo & heart)
-        tx, ty, r, g, b,
-        // photo "home"
-        photoX: tx, photoY: ty, photoR: r, photoG: g, photoB: b,
-        // heart "home" (filled by assignHeartTargets)
-        heartX: 0, heartY: 0, heartR: 0, heartG: 0, heartB: 0,
-        // scatter-in start
-        sx: cx + Math.cos(ang) * radius,
-        sy: cy + Math.sin(ang) * radius,
-        shape: (Math.random() * baseSprites.length) | 0,
-        size: gap * rand(1.5, 2.1),
-        // flight timing
-        delay: Math.random() * CONFIG.revealStaggerMs,
-        dur: CONFIG.travelBaseMs + Math.random() * CONFIG.travelVarMs,
-        launch: 0,
-        // floaty flight curl
-        curlAmp: rand(18, 60),
-        curlFreq: rand(1.5, 3.5),
-        curlPhase: Math.random() * Math.PI * 2,
-        curlDir: Math.random() < 0.5 ? 1 : -1,
-        // idle life
-        idlePhase: Math.random() * Math.PI * 2,
-        idleSpeed: rand(0.6, 1.4),
-        // live render state
-        x: 0, y: 0, p: 0,
+      pts.push({
+        x: ox + x + rand(-gap * 0.25, gap * 0.25),
+        y: oy + y + rand(-gap * 0.25, gap * 0.25),
+        r, g, b,
       });
     }
   }
-  return list;
+  return { pts, gap };
 }
 
-// give every mark a target position inside a big heart (+ a rosy colour)
+// stretch/shrink a point list to exactly n entries (keeps spatial spread)
+function resampleTo(pts, n) {
+  if (pts.length === n) return pts;
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) out[i] = pts[Math.min(pts.length - 1, (i * pts.length / n) | 0)];
+  return out;
+}
+
+// build the full particle set from the current photo (initial bloom)
+function sampleTargets() {
+  const { pts, gap } = gridSample(curImg());
+  const diag = Math.hypot(W, H), cx = W / 2, cy = H / 2;
+  return pts.map(q => {
+    const ang = Math.random() * Math.PI * 2;
+    const radius = diag * rand(0.35, 0.72);
+    return {
+      tx: q.x, ty: q.y, r: q.r, g: q.g, b: q.b,
+      photoX: q.x, photoY: q.y, photoR: q.r, photoG: q.g, photoB: q.b,
+      heartX: 0, heartY: 0, heartR: 0, heartG: 0, heartB: 0,
+      sx: cx + Math.cos(ang) * radius,
+      sy: cy + Math.sin(ang) * radius,
+      shape: (Math.random() * baseSprites.length) | 0,
+      size: gap * rand(1.5, 2.1),
+      delay: Math.random() * CONFIG.revealStaggerMs,
+      dur: CONFIG.travelBaseMs + Math.random() * CONFIG.travelVarMs,
+      launch: 0,
+      curlAmp: rand(18, 60),
+      curlFreq: rand(1.5, 3.5),
+      curlPhase: Math.random() * Math.PI * 2,
+      curlDir: Math.random() < 0.5 ? 1 : -1,
+      idlePhase: Math.random() * Math.PI * 2,
+      idleSpeed: rand(0.6, 1.4),
+      x: 0, y: 0, p: 0,
+    };
+  });
+}
+
 function assignHeartTargets(ps) {
   const n = ps.length;
   const cx = W / 2, cy = H * 0.44;
@@ -295,11 +298,11 @@ function assignHeartTargets(ps) {
   while (pts.length < n && guard < n * 60) {
     guard++;
     const x = rand(-1.4, 1.4), y = rand(-1.3, 1.4);
-    const v = Math.pow(x * x + y * y - 1, 3) - x * x * y * y * y; // heart implicit, y up
+    const v = Math.pow(x * x + y * y - 1, 3) - x * x * y * y * y;
     if (v > 0) continue;
-    const t = (y + 1.3) / 2.7; // 0 bottom tip → 1 top
+    const t = (y + 1.3) / 2.7;
     let hr, hg, hb;
-    if (Math.random() < 0.06) { hr = 255; hg = 226; hb = 230; }   // sparkle
+    if (Math.random() < 0.06) { hr = 255; hg = 226; hb = 230; }
     else {
       hr = clamp255(224 + rand(-14, 26));
       hg = clamp255(52 + rand(-12, 40) + t * 24);
@@ -325,7 +328,7 @@ function makeBgDrift() {
       y: Math.random() * H,
       size: isHeart ? rand(12, 22) : rand(10, 26),
       shape: isHeart ? HEART_SHAPE : (Math.random() * baseSprites.length) | 0,
-      vy: isHeart ? -rand(6, 14) : rand(6, 16),   // hearts float up, petals fall
+      vy: isHeart ? -rand(6, 14) : rand(6, 16),
       vx: rand(-6, 6),
       drift: Math.random() * Math.PI * 2,
       alpha: isHeart ? rand(0.07, 0.17) : rand(0.05, 0.14),
@@ -336,7 +339,7 @@ function makeBgDrift() {
   return arr;
 }
 
-// --- ephemeral effects: cursor trail + click bursts -------------------------
+// --- ephemeral effects ------------------------------------------------------
 const fx = [];
 
 function spawnTrail(x, y) {
@@ -389,7 +392,6 @@ function build(withReveal) {
   }
 }
 
-// fly all marks to a new arrangement ("photo" or "heart")
 function morphTo(target) {
   scene = target;
   revealing = false;
@@ -411,6 +413,19 @@ function morphTo(target) {
   }
 }
 
+// switch which photo the marks form, and morph into it
+function switchPhoto() {
+  if (photos.filter(Boolean).length < 2) return;
+  do { photoIndex = (photoIndex + 1) % photos.length; } while (!photos[photoIndex]);
+  const pts = resampleTo(gridSample(curImg()).pts, particles.length);
+  for (let i = 0; i < particles.length; i++) {
+    const q = pts[i], p = particles[i];
+    p.photoX = q.x; p.photoY = q.y; p.photoR = q.r; p.photoG = q.g; p.photoB = q.b;
+  }
+  morphTo("photo");
+  resetHeartBtn();
+}
+
 // --- message / notes --------------------------------------------------------
 function scheduleMessage(ms) {
   hideMessage();
@@ -425,6 +440,7 @@ function showMessage() {
   heartBtn.classList.add("show");
   replayBtn.classList.add("show");
   hintEl.classList.add("show");
+  if (photos.filter(Boolean).length > 1) photoBtn.classList.add("show");
   if (!songEl.hidden && !musicBtn.hidden) musicBtn.classList.add("show");
   startNotes();
   clearTimeout(showMessage._h);
@@ -455,7 +471,6 @@ function frame(now) {
   ctx.clearRect(0, 0, W, H);
   ctx.globalCompositeOperation = "source-over";
 
-  // background drifting petals & floating hearts
   for (const b of bgDrift) {
     b.y += b.vy * dt;
     b.drift += dt * 0.6;
@@ -470,7 +485,6 @@ function frame(now) {
     ctx.drawImage(spr, b.x - b.size / 2, b.y - b.size / 2, b.size, b.size);
   }
 
-  // the portrait marks
   const haveMouse = mouse.active;
   const effShape = renderMode === "dots" ? DOT_SHAPE : -1;
   const scaleFor = renderMode === "dots" ? CONFIG.dotScale : CONFIG.flowerScale;
@@ -481,7 +495,7 @@ function frame(now) {
 
     const t = now - p.launch;
     if (t <= 0) {
-      if (revealing) continue;          // reveal: hidden until launch
+      if (revealing) continue;
       px = p.x; py = p.y; alpha = 1;
     } else if (p.p < 1) {
       p.p = Math.min(1, t / p.dur);
@@ -524,7 +538,6 @@ function frame(now) {
     ctx.drawImage(spr, px - s / 2, py - s / 2, s, s);
   }
 
-  // ephemeral effects on top (trail + bursts)
   for (let i = fx.length - 1; i >= 0; i--) {
     const e = fx[i];
     e.life -= dt;
@@ -563,7 +576,7 @@ window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
     sizeCanvas();
-    if (imgReady) { build(false); resetHeartBtn(); }
+    if (photos[photoIndex]) { build(false); resetHeartBtn(); }
   }, 220);
 });
 
@@ -588,7 +601,6 @@ window.addEventListener("touchstart", e => {
   if (e.touches[0]) spawnBurst(e.touches[0].clientX, e.touches[0].clientY);
 }, { passive: true });
 
-// click anywhere = a burst of hearts
 canvas.addEventListener("click", e => { spawnBurst(e.clientX, e.clientY); });
 
 function replay() {
@@ -608,6 +620,8 @@ function resetHeartBtn() {
 }
 updateModeBtn();
 resetHeartBtn();
+
+photoBtn.addEventListener("click", e => { e.stopPropagation(); switchPhoto(); });
 
 modeBtn.addEventListener("click", e => {
   e.stopPropagation();
@@ -637,21 +651,34 @@ musicBtn.addEventListener("click", e => {
 try { songEl.load(); } catch (_) {}
 
 // --- go ---------------------------------------------------------------------
-photo.onload = () => {
-  imgReady = true;
+const q = location.search;
+const still = q.indexOf("still") >= 0;
+const wantPhoto = (q.match(/photo=(\d)/) || [])[1];
+const startIndex = Math.min(PHOTO_SRCS.length - 1, Math.max(0, wantPhoto ? parseInt(wantPhoto, 10) - 1 : 0));
+let started = false;
+
+function startApp() {
   buildSprites();
   sizeCanvas();
-  const q = location.search;
-  const still = q.indexOf("still") >= 0; // ?still = snap to formed (previews)
   build(!still);
-  if (still && /scene=heart/.test(q)) {  // ?still&scene=heart to preview the heart
+  if (still && /scene=heart/.test(q)) {
     morphTo("heart");
     for (const p of particles) { p.x = p.tx; p.y = p.ty; p.p = 1; p.launch = performance.now() - 1e7; }
   }
   veil.classList.add("hide");
   requestAnimationFrame(frame);
-};
-photo.onerror = () => {
-  veil.querySelector("p").textContent = "couldn't load the photo :(";
-};
-photo.src = window.YASHI_IMAGE_DATA;
+}
+
+PHOTO_SRCS.forEach((src, i) => {
+  const im = new Image();
+  im.onload = () => {
+    photos[i] = im;
+    photosLoaded++;
+    if (i === startIndex && !started) { started = true; photoIndex = startIndex; startApp(); }
+    if (photosLoaded > 1 && formed) photoBtn.classList.add("show");
+  };
+  im.onerror = () => {
+    if (i === startIndex) veil.querySelector("p").textContent = "couldn't load the photo :(";
+  };
+  im.src = src;
+});

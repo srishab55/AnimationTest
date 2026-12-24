@@ -176,6 +176,7 @@ html, body {
 #music { padding: 9px 14px; }
 #mode { min-width: 116px; }  /* keeps width steady as the label toggles */
 #heart { min-width: 92px; }
+#photo { min-width: 96px; }
 
 /* ---- Hint ---- */
 #hint {
