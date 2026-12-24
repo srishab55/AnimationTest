@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>For Yashi 🌸</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,400;0,500;1,400&family=Poppins:wght@300;400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="stage">
+    <canvas id="scene"></canvas>
+
+    <!-- Loading veil -->
+    <div id="veil">
+      <div class="veil-flower">✿</div>
+      <p>gathering flowers…</p>
+    </div>
+
+    <!-- Message overlay (fades in after the photo forms) -->
+    <div id="message">
+      <p class="eyebrow">for you</p>
+      <h1 id="headline">Happy Birthday, Yashi</h1>
+      <p id="subline">every one of these little flowers is a reason I love you</p>
+    </div>
+
+    <!-- Controls -->
+    <div id="controls">
+      <button id="mode" title="Switch between flowers and particles">✿ flowers</button>
+      <button id="replay" title="Watch it again">✿ again</button>
+      <button id="music" title="Music" hidden>♪</button>
+    </div>
+
+    <p id="hint">move your cursor through the flowers · tap to replay</p>
+  </div>
+
+  <!-- Optional: drop a song named music.mp3 into /assets and the ♪ button appears -->
+  <audio id="song" src="assets/music.mp3" loop preload="none"></audio>
+
+  <!-- Embedded photo (base64) so the site works by just opening this file -->
+  <script src="assets/image-data.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>

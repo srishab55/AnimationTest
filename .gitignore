@@ -1,0 +1,7 @@
+# full-resolution original photo — not used by the site, kept private
+assets/original.jpg
+
+# os / tooling cruft
+.DS_Store
+.vercel
+node_modules/
