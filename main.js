@@ -67,6 +67,7 @@ let formed = false;
 let revealing = false;
 let scene = "photo";           // "photo" | "heart"
 let messageTimer = null;
+let morphLockUntil = 0;        // ignore new morphs until the current one settles
 
 const mouse = { x: -9999, y: -9999, active: false };
 
@@ -415,11 +416,16 @@ function morphTo(target) {
 
 // switch which photo the marks form, and morph into it
 function switchPhoto() {
-  if (photos.filter(Boolean).length < 2) return;
-  do { photoIndex = (photoIndex + 1) % photos.length; } while (!photos[photoIndex]);
+  const ready = [];
+  for (let i = 0; i < photos.length; i++) if (photos[i]) ready.push(i);
+  if (ready.length < 2) return;
+  const pos = ready.indexOf(photoIndex);
+  photoIndex = ready[(pos + 1) % ready.length];   // cycle only among loaded photos
   const pts = resampleTo(gridSample(curImg()).pts, particles.length);
+  if (!pts.length) return;
   for (let i = 0; i < particles.length; i++) {
     const q = pts[i], p = particles[i];
+    if (!q) continue;
     p.photoX = q.x; p.photoY = q.y; p.photoR = q.r; p.photoG = q.g; p.photoB = q.b;
   }
   morphTo("photo");
@@ -621,7 +627,17 @@ function resetHeartBtn() {
 updateModeBtn();
 resetHeartBtn();
 
-photoBtn.addEventListener("click", e => { e.stopPropagation(); switchPhoto(); });
+function canMorph() {
+  if (performance.now() < morphLockUntil) return false; // still settling from the last morph
+  morphLockUntil = performance.now() + 750;
+  return true;
+}
+
+photoBtn.addEventListener("click", e => {
+  e.stopPropagation();
+  if (!canMorph()) return;
+  switchPhoto();
+});
 
 modeBtn.addEventListener("click", e => {
   e.stopPropagation();
@@ -632,6 +648,7 @@ modeBtn.addEventListener("click", e => {
 
 heartBtn.addEventListener("click", e => {
   e.stopPropagation();
+  if (!canMorph()) return;
   if (scene === "photo") { morphTo("heart"); heartBtn.textContent = "✿ photo"; heartBtn.title = "Back to the photo"; }
   else { morphTo("photo"); resetHeartBtn(); }
 });
