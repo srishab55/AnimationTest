@@ -12,7 +12,7 @@
 const CONFIG = {
   eyebrow:  "for you",
   headline: "Happy Birthday, Yashi",
-  subline:  "every one of these little flowers is a reason I love you",
+  subline:  "every petal here is a little piece of my heart",
 
   // size of each mark (multiplies the auto-computed base size)
   flowerScale:     1.5,    // bigger = chunkier blossoms
